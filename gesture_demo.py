@@ -1,4 +1,4 @@
-"""Step 2: recognise gestures from the webcam. Press q to quit."""
+"""Recognise gestures from the webcam. Press q to quit."""
 
 import sys
 import time
@@ -7,7 +7,7 @@ import cv2
 import mediapipe as mp
 
 from gestures import GestureDetector
-from step1_hand_tracking import MODEL_PATH, draw_hand
+from hand_tracking import MODEL_PATH, draw_hand
 
 vision = mp.tasks.vision
 
@@ -17,7 +17,8 @@ def show_text(frame, text, row):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
 
 
-def main():
+def main(on_event=None):
+    """Run the webcam loop, passing each gesture to on_event if given."""
     if not MODEL_PATH.exists():
         sys.exit(f"Model file not found: {MODEL_PATH}")
 
@@ -56,6 +57,8 @@ def main():
                 for event in detector.update(hand, now, width, height):
                     last_event = event
                     print(event)
+                    if on_event:
+                        on_event(event)
 
                 show_text(frame, f"Pose: {detector.pose or '-'}", 0)
                 show_text(frame, f"Last gesture: {last_event}", 1)
