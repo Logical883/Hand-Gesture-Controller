@@ -1,4 +1,4 @@
-"""Step 1: show the webcam feed with MediaPipe hand landmarks. Press q to quit."""
+"""Show the webcam feed with MediaPipe hand landmarks. Press q to quit."""
 
 import sys
 import time
