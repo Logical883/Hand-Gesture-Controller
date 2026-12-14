@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Star Catcher</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      font-family: system-ui, sans-serif;
+      background: #030712;
+      color: #f9fafb;
+    }
+    canvas { height: 90vh; max-width: 100vw; object-fit: contain; border-radius: 12px; }
+    #status { color: #fca5a5; }
+    #status.connected { color: #86efac; }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="600" height="800"></canvas>
+  <div id="status">Disconnected. Start server.py.</div>
+
+  <script src="gesture-client.js"></script>
+  <script>
+    const canvas = document.getElementById("game");
+    const draw = canvas.getContext("2d");
+    const statusBox = document.getElementById("status");
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+    const BASKET_WIDTH = 130;
+    const RIM_Y = HEIGHT - 115;     // height at which things are caught
+    const GROUND_Y = HEIGHT - 45;   // where missed things land
+    const random = (min, max) => min + Math.random() * (max - min);
+    const INSCRIPTION = "Logical Minds";  // written across the sky
+
+    let state = "ready";  // "ready", "playing" or "over"
+    let targetX = WIDTH / 2;
+    const basket = { x: WIDTH / 2, speed: 0, squash: 0 };
+    let things = [];      // falling stars and rocks
+    let particles = [];   // sparks, dust and stone chips
+    let score = 0;
+    let lives = 3;
+    let elapsed = 0;
+    let untilNext = 0;
+    let endedAt = 0;
+    let shake = 0;
+    let clock = 0;
+
+    // ---------- Sound (made in code, so no audio files) ----------
+
+    let audio = null;
+
+    // Browsers only allow sound after a click or key press on the page.
+    function enableSound() {
+      audio = audio || new AudioContext();
+      audio.resume();
+    }
+
+    function tone(from, to, seconds, type, volume, delay = 0) {
+      if (!audio) return;
+      const at = audio.currentTime + delay;
+      const source = audio.createOscillator();
+      const gain = audio.createGain();
+      source.type = type;
+      source.frequency.setValueAtTime(from, at);
+      source.frequency.exponentialRampToValueAtTime(to, at + seconds);
+      gain.gain.setValueAtTime(volume, at);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+      source.connect(gain).connect(audio.destination);
+      source.start(at);
+      source.stop(at + seconds);
+    }
+
+    function chime() {
+      tone(880, 890, 0.35, "sine", 0.2);
+      tone(1320, 1330, 0.45, "sine", 0.14, 0.07);
+    }
+
+    function thud() {
+      tone(150, 40, 0.3, "triangle", 0.5);
+      tone(90, 35, 0.2, "square", 0.15);
+    }
+
+    // ---------- Game rules ----------
+
+    function start() {
+      // A short pause after losing, so the result isn't skipped by accident.
+      if (state === "playing" || performance.now() - endedAt < 1500) return;
+      state = "playing";
+      things = [];
+      particles = [];
+      score = 0;
+      lives = 3;
+      elapsed = 0;
+      untilNext = 0;
+    }
+
+    // x is from 0 to 1. The middle 60% of the camera covers the whole screen,
+    // so you can reach the edges without your hand leaving the picture.
+    function steer(x) {
+      const stretched = (x - 0.2) / 0.6;
+      targetX = Math.max(0, Math.min(stretched, 1)) * WIDTH;
+    }
+
+    function spawn() {
+      const rock = Math.random() < 0.3;
+      const radius = rock ? random(18, 30) : 20;
+      things.push({
+        rock,
+        radius,
+        x: random(40, WIDTH - 40),
+        y: -40,
+        vx: random(-20, 20),
+        vy: random(80, 130) + elapsed * 3,
+        angle: random(0, Math.PI * 2),
+        spin: random(-2.5, 2.5),
+        trail: [],
+        // A lumpy outline and a few craters, different for every rock.
+        outline: Array.from({ length: 11 }, () => radius * random(0.75, 1.1)),
+        craters: Array.from({ length: 3 }, () => ({
+          x: random(-0.45, 0.45) * radius,
+          y: random(-0.45, 0.45) * radius,
+          r: random(0.12, 0.24) * radius,
+        })),
+      });
+    }
+
+    function burst(x, y, colour, count, power) {
+      for (let i = 0; i < count; i++) {
+        const angle = random(Math.PI, Math.PI * 2);  // upwards
+        const speed = random(0.3, 1) * power;
+        particles.push({
+          x, y, colour,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: random(1.5, 4),
+          life: random(0.4, 0.9),
+        });
+      }
+    }
+
+    function loseLife() {
+      lives -= 1;
+      shake = 14;
+      thud();
+      if (lives <= 0) {
+        state = "over";
+        endedAt = performance.now();
+      }
+    }
+
+    function update(seconds) {
+      clock += seconds;
+      // The basket is pulled towards your hand like it's on a spring, so it
+      // has a little weight and also ignores camera jitter.
+      basket.speed += (targetX - basket.x) * 220 * seconds;
+      basket.speed *= Math.exp(-24 * seconds);
+      basket.x += basket.speed * seconds;
+      basket.squash *= Math.exp(-9 * seconds);
+      shake *= Math.exp(-8 * seconds);
+
+      for (const p of particles) {
+        p.vy += 600 * seconds;
+        p.x += p.vx * seconds;
+        p.y += p.vy * seconds;
+        p.life -= seconds;
+      }
+      particles = particles.filter((p) => p.life > 0);
+
+      if (state !== "playing") return;
+
+      elapsed += seconds;
+      untilNext -= seconds;
+      if (untilNext <= 0) {
+        spawn();
+        untilNext = Math.max(0.4, 1.1 - elapsed * 0.01) * random(0.8, 1.2);
+      }
+
+      for (const thing of things) {
+        if (state !== "playing") break;
+        thing.trail.push({ x: thing.x, y: thing.y });
+        if (thing.trail.length > 14) thing.trail.shift();
+
+        const before = thing.y;
+        thing.vy = Math.min(thing.vy + (150 + elapsed * 2) * seconds, 650);  // gravity
+        thing.x += thing.vx * seconds;
+        thing.y += thing.vy * seconds;
+        thing.angle += thing.spin * seconds;
+        if (thing.x < thing.radius || thing.x > WIDTH - thing.radius) thing.vx *= -1;
+
+        const crossed = before < RIM_Y && thing.y >= RIM_Y;
+        if (crossed && Math.abs(thing.x - basket.x) < BASKET_WIDTH / 2 + thing.radius * 0.4) {
+          thing.gone = true;
+          basket.squash = 1;
+          if (thing.rock) {
+            burst(thing.x, RIM_Y, "#a8a29e", 22, 320);
+            loseLife();
+          } else {
+            score += 1;
+            burst(thing.x, RIM_Y, "#fde68a", 24, 300);
+            chime();
+          }
+        } else if (thing.y >= GROUND_Y) {
+          thing.gone = true;
+          burst(thing.x, GROUND_Y, thing.rock ? "#78716c" : "#fbbf24", 10, 180);
+        }
+      }
+      things = things.filter((thing) => !thing.gone);
+    }
+
+    // ---------- Drawing ----------
+
+    // The sky, moon and hills never move, so they are painted once.
+    function paintBackground() {
+      const image = document.createElement("canvas");
+      image.width = WIDTH;
+      image.height = HEIGHT;
+      const paint = image.getContext("2d");
+
+      const sky = paint.createLinearGradient(0, 0, 0, HEIGHT);
+      sky.addColorStop(0, "#020617");
+      sky.addColorStop(0.6, "#172554");
+      sky.addColorStop(1, "#4c3a63");
+      paint.fillStyle = sky;
+      paint.fillRect(0, 0, WIDTH, HEIGHT);
+
+      const glow = paint.createRadialGradient(470, 140, 30, 470, 140, 130);
+      glow.addColorStop(0, "rgba(226, 232, 240, 0.35)");
+      glow.addColorStop(1, "rgba(226, 232, 240, 0)");
+      paint.fillStyle = glow;
+      paint.fillRect(320, 0, 280, 290);
+
+      const moon = paint.createRadialGradient(455, 125, 5, 470, 140, 45);
+      moon.addColorStop(0, "#f8fafc");
+      moon.addColorStop(1, "#cbd5e1");
+      paint.fillStyle = moon;
+      paint.beginPath();
+      paint.arc(470, 140, 42, 0, Math.PI * 2);
+      paint.fill();
+      paint.fillStyle = "rgba(100, 116, 139, 0.25)";
+      for (const [x, y, r] of [[455, 130, 9], [485, 155, 7], [478, 120, 5]]) {
+        paint.beginPath();
+        paint.arc(x, y, r, 0, Math.PI * 2);
+        paint.fill();
+      }
+
+      // The inscription, faint enough not to distract from what is falling.
+      paint.font = "700 64px Georgia, serif";
+      paint.textAlign = "center";
+      paint.fillStyle = "rgba(226, 232, 240, 0.14)";
+      paint.fillText(INSCRIPTION, WIDTH / 2, 250, WIDTH - 60);
+
+      // Three layers of hills, darker as they get closer.
+      for (const [base, height, colour] of [
+        [650, 60, "#2e2a55"], [700, 45, "#1c1a38"], [755, 14, "#0f1a17"]]) {
+        paint.fillStyle = colour;
+        paint.beginPath();
+        paint.moveTo(0, HEIGHT);
+        for (let x = 0; x <= WIDTH; x += 10) {
+          paint.lineTo(x, base + Math.sin(x / 90 + base) * height * 0.6
+                              + Math.sin(x / 37 + height) * height * 0.25);
+        }
+        paint.lineTo(WIDTH, HEIGHT);
+        paint.fill();
+      }
+      return image;
+    }
+
+    const background = paintBackground();
+    const twinkles = Array.from({ length: 90 }, () => ({
+      x: random(0, WIDTH), y: random(0, 560), r: random(0.4, 1.6), phase: random(0, 7),
+    }));
+
+    function drawStar(star) {
+      // A fading tail shows how fast it is falling.
+      star.trail.forEach((point, i) => {
+        const strength = i / star.trail.length;
+        draw.fillStyle = `rgba(253, 224, 71, ${strength * 0.3})`;
+        draw.beginPath();
+        draw.arc(point.x, point.y, strength * 9, 0, Math.PI * 2);
+        draw.fill();
+      });
+
+      draw.save();
+      draw.translate(star.x, star.y);
+      draw.rotate(star.angle);
+      draw.shadowColor = "#facc15";
+      draw.shadowBlur = 25;
+      draw.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const radius = i % 2 === 0 ? star.radius + 3 : star.radius * 0.45;
+        const angle = (i * Math.PI) / 5 - Math.PI / 2;
+        draw.lineTo(radius * Math.cos(angle), radius * Math.sin(angle));
+      }
+      const colour = draw.createRadialGradient(0, 0, 2, 0, 0, star.radius + 3);
+      colour.addColorStop(0, "#fffbeb");
+      colour.addColorStop(1, "#f59e0b");
+      draw.fillStyle = colour;
+      draw.fill();
+      draw.restore();
+    }
+
+    function drawRock(rock) {
+      draw.save();
+      draw.translate(rock.x, rock.y);
+
+      draw.save();
+      draw.rotate(rock.angle);
+      draw.beginPath();
+      rock.outline.forEach((radius, i) => {
+        const angle = (i * Math.PI * 2) / rock.outline.length;
+        draw.lineTo(radius * Math.cos(angle), radius * Math.sin(angle));
+      });
+      draw.closePath();
+      draw.fillStyle = "#78716c";
+      draw.fill();
+      draw.fillStyle = "rgba(28, 25, 23, 0.45)";
+      for (const crater of rock.craters) {
+        draw.beginPath();
+        draw.arc(crater.x, crater.y, crater.r, 0, Math.PI * 2);
+        draw.fill();
+      }
+      draw.clip();
+      draw.rotate(-rock.angle);  // the light stays still while the rock spins
+      const light = draw.createRadialGradient(
+        rock.radius * 0.4, -rock.radius * 0.5, 2, 0, 0, rock.radius * 1.2);
+      light.addColorStop(0, "rgba(255, 255, 255, 0.35)");
+      light.addColorStop(1, "rgba(0, 0, 0, 0.55)");
+      draw.fillStyle = light;
+      draw.fillRect(-40, -40, 80, 80);
+      draw.restore();
+
+      draw.restore();
+    }
+
+    function drawBasket() {
+      const half = BASKET_WIDTH / 2;
+      // Shadow on the ground.
+      draw.fillStyle = "rgba(0, 0, 0, 0.45)";
+      draw.beginPath();
+      draw.ellipse(basket.x, GROUND_Y, half * 0.8, 9, 0, 0, Math.PI * 2);
+      draw.fill();
+
+      draw.save();
+      draw.translate(basket.x, RIM_Y);
+      draw.rotate(Math.max(-0.2, Math.min(basket.speed * 0.00018, 0.2)));  // lean
+      draw.scale(1 + basket.squash * 0.06, 1 - basket.squash * 0.1);       // bounce
+
+      // Dark inside of the basket.
+      draw.fillStyle = "#3b2410";
+      draw.beginPath();
+      draw.ellipse(0, 0, half, 12, 0, 0, Math.PI * 2);
+      draw.fill();
+
+      // Body.
+      draw.beginPath();
+      draw.moveTo(-half, 0);
+      draw.quadraticCurveTo(-half + 6, 58, -half + 28, 62);
+      draw.lineTo(half - 28, 62);
+      draw.quadraticCurveTo(half - 6, 58, half, 0);
+      draw.ellipse(0, 0, half, 12, 0, 0, Math.PI);
+      const wood = draw.createLinearGradient(-half, 0, half, 0);
+      wood.addColorStop(0, "#6b3f17");
+      wood.addColorStop(0.55, "#c8893f");
+      wood.addColorStop(1, "#7a4a1c");
+      draw.fillStyle = wood;
+      draw.fill();
+
+      // Weave.
+      draw.save();
+      draw.clip();
+      draw.strokeStyle = "rgba(60, 30, 8, 0.55)";
+      draw.lineWidth = 3;
+      for (let y = 18; y < 62; y += 11) {
+        draw.beginPath();
+        draw.ellipse(0, y - 10, half, 14, 0, 0, Math.PI);
+        draw.stroke();
+      }
+      for (let x = -half; x <= half; x += 16) {
+        draw.beginPath();
+        draw.moveTo(x, 0);
+        draw.lineTo(x * 0.72, 70);
+        draw.stroke();
+      }
+      draw.restore();
+
+      // Front of the rim.
+      draw.strokeStyle = "#e0a85a";
+      draw.lineWidth = 7;
+      draw.lineCap = "round";
+      draw.beginPath();
+      draw.ellipse(0, 0, half, 12, 0, 0, Math.PI);
+      draw.stroke();
+      draw.restore();
+    }
+
+    function write(text, y, size, align = "center", x = WIDTH / 2) {
+      draw.font = `600 ${size}px system-ui, sans-serif`;
+      draw.textAlign = align;
+      draw.fillStyle = "rgba(0, 0, 0, 0.6)";
+      draw.fillText(text, x + 2, y + 2);
+      draw.fillStyle = "#f9fafb";
+      draw.fillText(text, x, y);
+    }
+
+    function render() {
+      draw.save();
+      draw.translate(random(-shake, shake), random(-shake, shake));
+      draw.drawImage(background, 0, 0);
+
+      for (const star of twinkles) {
+        const brightness = 0.55 + 0.45 * Math.sin(clock * 2 + star.phase);
+        draw.fillStyle = `rgba(255, 255, 255, ${brightness})`;
+        draw.beginPath();
+        draw.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+        draw.fill();
+      }
+
+      for (const thing of things) {
+        if (thing.rock) drawRock(thing);
+        else drawStar(thing);
+      }
+      drawBasket();
+
+      for (const p of particles) {
+        draw.globalAlpha = Math.min(1, p.life * 2);
+        draw.fillStyle = p.colour;
+        draw.beginPath();
+        draw.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        draw.fill();
+      }
+      draw.globalAlpha = 1;
+      draw.restore();
+
+      write(`Score ${score}`, 40, 28, "left", 20);
+      write("♥".repeat(Math.max(0, lives)), 40, 30, "right", WIDTH - 20);
+
+      if (state !== "playing") {
+        draw.fillStyle = "rgba(2, 6, 23, 0.65)";
+        draw.beginPath();
+        draw.roundRect(70, 270, WIDTH - 140, 270, 18);
+        draw.fill();
+        write(state === "over" ? `Game over: ${score}` : "Star Catcher", 335, 46);
+        write("Move your hand to catch stars ★", 400, 24);
+        write("Dodge the falling rocks", 436, 24);
+        write("Make a fist or open your palm to play", 482, 22);
+        write("Click once to turn on sound", 516, 18);
+      }
+    }
+
+    let last = performance.now();
+    function frame(now) {
+      // Cap the step so nothing jumps after the tab has been in the background.
+      update(Math.min((now - last) / 1000, 0.05));
+      last = now;
+      render();
+      requestAnimationFrame(frame);
+    }
+
+    connectGestures(
+      (gesture) => {
+        if (gesture === "fist" || gesture === "open_palm") start();
+      },
+      (connected) => {
+        statusBox.textContent = connected ? "Connected" : "Disconnected. Start server.py.";
+        statusBox.className = connected ? "connected" : "";
+      },
+      steer,
+    );
+
+    // Mouse and space bar work too, for playing without the camera.
+    canvas.addEventListener("mousemove", (event) => {
+      targetX = (event.offsetX / canvas.clientWidth) * WIDTH;
+    });
+    document.addEventListener("pointerdown", enableSound);
+    document.addEventListener("keydown", (event) => {
+      enableSound();
+      if (event.code === "Space") start();
+    });
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

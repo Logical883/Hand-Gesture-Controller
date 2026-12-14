@@ -6,7 +6,7 @@ import time
 import cv2
 import mediapipe as mp
 
-from gestures import GestureDetector
+from gestures import PALM_CENTRE, GestureDetector
 from hand_tracking import MODEL_PATH, draw_hand
 
 vision = mp.tasks.vision
@@ -17,8 +17,12 @@ def show_text(frame, text, row):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
 
 
-def main(on_event=None):
-    """Run the webcam loop, passing each gesture to on_event if given."""
+def main(on_event=None, on_hand=None):
+    """Run the webcam loop.
+
+    on_event(gesture) is called for each gesture, and on_hand(x) for each frame
+    with a hand in it, where x runs from 0 (left edge) to 1 (right edge).
+    """
     if not MODEL_PATH.exists():
         sys.exit(f"Model file not found: {MODEL_PATH}")
 
@@ -53,6 +57,8 @@ def main(on_event=None):
                 hand = result.hand_landmarks[0] if result.hand_landmarks else None
                 if hand:
                     draw_hand(frame, hand)
+                    if on_hand:
+                        on_hand(hand[PALM_CENTRE].x)
                 height, width = frame.shape[:2]
                 for event in detector.update(hand, now, width, height):
                     last_event = event
