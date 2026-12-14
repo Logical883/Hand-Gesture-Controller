@@ -1,4 +1,4 @@
-"""Recognise gestures and send each one over WebSocket. Press q to quit."""
+"""Send gestures and hand position over WebSocket. Press q to quit."""
 
 import asyncio
 import json
@@ -34,7 +34,14 @@ class GestureServer:
 
     def send(self, gesture):
         """Send a gesture to every connected client. Safe to call anywhere."""
-        message = json.dumps({"gesture": gesture})
+        self._broadcast({"gesture": gesture})
+
+    def send_position(self, x):
+        """Send where the hand is, from 0 (left) to 1 (right)."""
+        self._broadcast({"hand_x": round(x, 3)})
+
+    def _broadcast(self, data):
+        message = json.dumps(data)
         self._loop.call_soon_threadsafe(
             lambda: broadcast(self._server.connections, message))
 
@@ -73,7 +80,7 @@ def main():
 
     print(f"Sending gestures on ws://{HOST}:{PORT}")
     try:
-        gesture_demo.main(on_event=server.send)
+        gesture_demo.main(on_event=server.send, on_hand=server.send_position)
     finally:
         server.stop()
 

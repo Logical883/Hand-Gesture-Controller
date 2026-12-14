@@ -11,7 +11,8 @@ def main():
         with connect(f"ws://{HOST}:{PORT}") as connection:
             print("Connected. Waiting for gestures...")
             for message in connection:
-                print(message)
+                if "gesture" in message:  # skip the constant position updates
+                    print(message)
         print("The server closed the connection.")
     except OSError:
         print("Could not connect. Start server.py first.")
