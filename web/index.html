@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gesture Controller</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      padding: 2rem;
+      box-sizing: border-box;
+      font-family: system-ui, sans-serif;
+      background: #111827;
+      color: #f9fafb;
+      transition: background 0.2s;
+    }
+    #status { color: #fca5a5; }
+    #status.connected { color: #86efac; }
+    #icon { font-size: 8rem; line-height: 1.2; transition: transform 0.2s; }
+    #name { font-size: 2rem; margin: 0; }
+    #log { list-style: none; padding: 0; color: #d1d5db; text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="status">Disconnected. Start server.py.</div>
+  <div id="icon">🖐️</div>
+  <h1 id="name">Waiting for a gesture</h1>
+  <ul id="log"></ul>
+
+  <script src="gesture-client.js"></script>
+  <script>
+    // What the page does for each gesture. Change these to do your own thing.
+    const REACTIONS = {
+      open_palm:   { icon: "🖐️", label: "Open palm",   color: "#14532d", move: 0 },
+      fist:        { icon: "✊", label: "Fist",        color: "#7f1d1d", move: 0 },
+      point:       { icon: "☝️", label: "Point",       color: "#1e3a8a", move: 0 },
+      swipe_left:  { icon: "👈", label: "Swipe left",  color: "#581c87", move: -120 },
+      swipe_right: { icon: "👉", label: "Swipe right", color: "#713f12", move: 120 },
+    };
+
+    const statusBox = document.getElementById("status");
+    const icon = document.getElementById("icon");
+    const nameBox = document.getElementById("name");
+    const log = document.getElementById("log");
+
+    function react(gesture) {
+      const reaction = REACTIONS[gesture];
+      if (!reaction) return;  // ignore gestures this page doesn't know
+      icon.textContent = reaction.icon;
+      icon.style.transform = `translateX(${reaction.move}px)`;
+      nameBox.textContent = reaction.label;
+      document.body.style.background = reaction.color;
+
+      const item = document.createElement("li");
+      item.textContent = `${new Date().toLocaleTimeString()}  ${reaction.label}`;
+      log.prepend(item);
+      if (log.children.length > 8) log.lastChild.remove();
+    }
+
+    connectGestures(react, (connected) => {
+      statusBox.textContent = connected ? "Connected" : "Disconnected. Start server.py.";
+      statusBox.className = connected ? "connected" : "";
+    });
+  </script>
+</body>
+</html>
