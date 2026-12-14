@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gesture Slideshow</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      font-family: system-ui, sans-serif;
+      background: #111827;
+      color: #f9fafb;
+    }
+    section {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 1rem;
+      padding: 3rem;
+      text-align: center;
+      opacity: 0;
+      transform: translateX(100%);
+      transition: transform 0.4s, opacity 0.4s;
+    }
+    section.before { transform: translateX(-100%); }
+    section.current { opacity: 1; transform: none; }
+    h1 { font-size: 7vmin; margin: 0; }
+    p { font-size: 4vmin; margin: 0; color: #d1d5db; }
+    footer {
+      position: fixed;
+      inset: auto 1rem 1rem 1rem;
+      display: flex;
+      justify-content: space-between;
+    }
+    #status { color: #fca5a5; }
+    #status.connected { color: #86efac; }
+  </style>
+</head>
+<body>
+  <!-- One <section> per slide. Add, remove or edit them freely. -->
+  <section>
+    <h1>Hand Gesture Controller</h1>
+    <p>Swipe left to begin 👈</p>
+  </section>
+  <section>
+    <h1>1. See the hand</h1>
+    <p>MediaPipe finds 21 points in each webcam frame.</p>
+  </section>
+  <section>
+    <h1>2. Name the gesture</h1>
+    <p>Python checks which fingers are raised and how the hand moves.</p>
+  </section>
+  <section>
+    <h1>3. Send it</h1>
+    <p>A WebSocket carries each gesture to this page.</p>
+  </section>
+  <section>
+    <h1>Thank you! 🖐️</h1>
+    <p>Swipe right to go back.</p>
+  </section>
+
+  <footer>
+    <span id="status">Disconnected. Start server.py.</span>
+    <span id="counter"></span>
+  </footer>
+
+  <script src="gesture-client.js"></script>
+  <script>
+    const slides = document.querySelectorAll("section");
+    const statusBox = document.getElementById("status");
+    const counter = document.getElementById("counter");
+    let current = 0;
+
+    function show(number) {
+      // Stay between the first and last slide.
+      current = Math.max(0, Math.min(number, slides.length - 1));
+      slides.forEach((slide, i) => {
+        slide.className = i === current ? "current" : i < current ? "before" : "";
+      });
+      counter.textContent = `${current + 1} / ${slides.length}`;
+    }
+
+    // Swiping left moves forward, like on a phone.
+    connectGestures(
+      (gesture) => {
+        if (gesture === "swipe_left") show(current + 1);
+        if (gesture === "swipe_right") show(current - 1);
+      },
+      (connected) => {
+        statusBox.textContent = connected ? "Connected" : "Disconnected. Start server.py.";
+        statusBox.className = connected ? "connected" : "";
+      },
+    );
+
+    // The arrow keys work too, as a backup while presenting.
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowRight") show(current + 1);
+      if (event.key === "ArrowLeft") show(current - 1);
+    });
+
+    show(0);
+  </script>
+</body>
+</html>
